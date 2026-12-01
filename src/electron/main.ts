@@ -8,7 +8,9 @@ import { e2eHooks } from './e2e-hooks';
 // is still reported. Anything imported above it would be outside that coverage.
 import './sentry';
 
-import { app, BrowserWindow, Tray, Menu, nativeImage, Notification, net } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, Notification, net, session, shell } from 'electron';
+import { guardWebContents, GuardedWebContents } from './window-guards';
+import { installYouTubeReferer } from './youtube-referer';
 import { isMusicMuted, onMusicMutedChange, setMusicMuted } from './music-mute';
 import { SPEAKER_MUTED_PNG, SPEAKER_ON_PNG } from './mute-icons';
 import * as path from 'path';
@@ -89,6 +91,7 @@ import { getEnvironmentConfig } from './config/environment';
 import { z } from 'zod';
 import { handle, NO_ARGS } from './ipc-register';
 import { UpdateCheckResultSchema } from './types/ipc-schemas';
+import { initEventReminders } from './event-reminders';
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -325,7 +328,14 @@ function createWindow(): BrowserWindow {
         win.maximize();
       }
 
-      win.show();
+      // "Start minimized" (settings.startMinimized, written by save-settings): the Tauri
+      // build honours it at the same point; Electron used to ignore it.
+      if (store.get('settings.startMinimized', false) as boolean) {
+        win.showInactive();
+        win.minimize();
+      } else {
+        win.show();
+      }
       windowShown = true;
     }
   };
@@ -702,6 +712,17 @@ try {
   logToFile('Setting up dayzbeans:// protocol handling...');
   setupProtocolHandling();
 
+  // Every webContents (the main window and anything it could spawn): external http(s)
+  // links open in the browser, no child windows (so none can inherit the preload), no
+  // navigation away from the app. See window-guards.ts.
+  app.on('web-contents-created', (_event, contents) => {
+    guardWebContents(
+      contents as unknown as GuardedWebContents,
+      (url) => { void shell.openExternal(url).catch(err => logToFile(`openExternal failed: ${err}`)); },
+      (line) => logToFile(`[guard] ${line}`)
+    );
+  });
+
   // Linux + NVIDIA + Wayland: Electron's GPU process crashes importing dmabufs
   // (libEGL / dri2 / "failed to import supplied dmabufs" -> SIGTRAP). Run under
   // XWayland (X11 Ozone) and relax the GPU sandbox — keeps acceleration, avoids the crash.
@@ -724,6 +745,9 @@ try {
   app.on('ready', () => setTimeout(() => {
     try {
       logSessionStart();
+
+      // YouTube refuses embeds without a Referer, and file:// sends none (Error 153).
+      installYouTubeReferer(session.defaultSession);
 
       // Initialize Steam first
       logToFile('🎮 Initializing Steam...');
@@ -771,6 +795,9 @@ try {
       // Register IPC handlers before creating window
       logToFile('Registering IPC handlers...');
       registerIPCHandlers();
+
+      // Persisted event reminders: re-plan the stored ones, expose set/remove/list.
+      initEventReminders(getMainWindow);
       
       // Current Steam startup status (renderer pulls this on init; also pushed via
       // the 'steam-init-status' event when the phase changes).
@@ -920,7 +947,8 @@ try {
           // Load saved settings from electron-store
           const closeToTray = store.get('closeToTray', false) as boolean;
           const minimizeToTray = store.get('minimizeToTray', false) as boolean;
-          const checkUpdatesOnStartup = store.get('checkForUpdatesOnStartup', true) as boolean;
+          // save-settings writes it under settings.* (the top-level key was never written)
+          const checkUpdatesOnStartup = store.get('settings.checkForUpdatesOnStartup', true) as boolean;
           
           logToFile(`Loaded settings - closeToTray: ${closeToTray}, minimizeToTray: ${minimizeToTray}`);
           console.log(`🔧 Loaded settings - closeToTray: ${closeToTray}, minimizeToTray: ${minimizeToTray}`);

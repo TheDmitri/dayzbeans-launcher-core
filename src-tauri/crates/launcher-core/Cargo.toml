@@ -1,0 +1,23 @@
+[package]
+name = "launcher-core"
+description = "Ports of the Electron main-process logic, free of GUI dependencies so tests run headless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rand = "0.9"
+sha2 = "0.10"
+dirs = "7"
+
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+# Steam's install path, read as the UTF-16 the registry stores rather than through
+# `reg query`, whose output comes back in the console code page and loses every
+# accent. Already in the tree via tauri, so it costs no build time.
+winreg = "0.56"
+
+[dev-dependencies]
+base64 = "0.22"

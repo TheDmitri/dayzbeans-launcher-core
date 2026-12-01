@@ -4,11 +4,15 @@
     <meta charset="UTF-8">
     <title>Day(Z) Beans Launcher - Loading...</title>
     <script>
-        // Seasonal splash, same window as the Halloween theme (theme.service.ts, Oct 1 -
-        // Nov 7). Date only: this page shows before the renderer, which holds the theme.
+        // Seasonal splash, same windows as the themes in theme.service.ts. Date only:
+        // this page shows before the renderer, which is what holds the theme. The windows
+        // are duplicated here on purpose and must be kept in step with that file.
+        //   halloween  Oct 1  - Nov 7
+        //   christmas  Nov 30 - Jan 6   (wraps the year, hence the ||)
         (function () {
             var d = new Date(), v = (d.getMonth() + 1) * 100 + d.getDate();
             if (v >= 1001 && v <= 1107) document.documentElement.className += ' season-halloween';
+            else if (v >= 1130 || v <= 106) document.documentElement.className += ' season-christmas';
         })();
     </script>
     <style>
@@ -53,6 +57,13 @@
             /* Lower framing: keeps the pumpkin above the progress panel and the eyes in
                view on 16:9 and 16:10 windows */
             background-position: center 70%;
+        }
+
+        /* Already 16:9, unlike the two square ones, so `cover` barely crops it and the
+           default centre framing is the one the art was composed for: can and tree in
+           the middle band, bare floor under them for the progress panel to sit on. */
+        html.season-christmas body {
+            background-image: url('loading_logo_christmas.jpg');
         }
 
         body::before {
@@ -186,6 +197,25 @@
             margin-bottom: 16px;
         }
 
+        /* Paid placement disclosure (launcher D-009): always visible, top-right corner of
+           the banner, clear of the server name. */
+        .spotlight-promoted-tag {
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            z-index: 3;
+            padding: 4px 10px;
+            background: rgba(0, 0, 0, 0.75);
+            border: 1px solid rgba(218, 165, 32, 0.8);
+            border-radius: 3px;
+            color: #f5f5f5;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            line-height: 1.2;
+        }
+
         .spotlight-name {
             font-size: 32px;
             font-weight: 700;
@@ -210,6 +240,12 @@
 
         .spotlight-meta span {
             margin: 0 8px;
+        }
+
+        /* A class, not style="display:none": the release CSP's style-src carries a
+           nonce, which makes the browser refuse inline style attributes. */
+        .hidden {
+            display: none;
         }
 
         .spotlight-join-btn {
@@ -465,18 +501,19 @@
     <!-- Spotlight Mode (hidden by default, activated via JS) -->
     <div class="spotlight-container" id="spotlightContainer">
         <div class="spotlight-banner" id="spotlightBanner"></div>
+        <div class="spotlight-promoted-tag" id="spotlightPromotedTag" title="Paid placement">Promoted</div>
         <div class="spotlight-content">
-            <div class="spotlight-badge">&#9733; Featured Server</div>
+            <div class="spotlight-badge">&#9733; Spotlight</div>
             <div class="spotlight-name" id="spotlightName"></div>
             <div class="spotlight-catchphrase" id="spotlightCatchphrase"></div>
             <div class="spotlight-meta">
                 <span id="spotlightPlayers"></span>
                 <span>&#8226;</span>
                 <span id="spotlightMap"></span>
-                <span id="spotlightModsSep" style="display:none">&#8226;</span>
-                <span id="spotlightMods" style="display:none"></span>
+                <span id="spotlightModsSep" class="hidden">&#8226;</span>
+                <span id="spotlightMods" class="hidden"></span>
             </div>
-            <button class="spotlight-join-btn" id="spotlightJoinBtn" onclick="requestJoin()">PLAY THIS SERVER</button>
+            <button class="spotlight-join-btn" id="spotlightJoinBtn">PLAY THIS SERVER</button>
             <div class="spotlight-hint">This server will be highlighted when the launcher opens</div>
         </div>
         <div class="spotlight-loading">
@@ -571,8 +608,8 @@
             // Show mods count if available
             if (data.modCount && data.modCount > 0) {
                 document.getElementById('spotlightMods').textContent = data.modCount + ' mods';
-                document.getElementById('spotlightMods').style.display = '';
-                document.getElementById('spotlightModsSep').style.display = '';
+                document.getElementById('spotlightMods').classList.remove('hidden');
+                document.getElementById('spotlightModsSep').classList.remove('hidden');
             }
 
             container.classList.add('active');
@@ -637,6 +674,12 @@
         window.spotlightJoinRequested = false;
         function requestJoin() {
             window.spotlightJoinRequested = true;
+            // Tauri host: the page is about to be replaced, so hand the flag to
+            // the Rust side now (Electron polls this global instead).
+            try {
+                var tauriInvoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+                if (tauriInvoke) tauriInvoke('spotlight_join_requested', {});
+            } catch (e) {}
             var btn = document.getElementById('spotlightJoinBtn');
             if (btn) {
                 btn.textContent = 'JOINING AFTER LOAD...';
@@ -644,6 +687,9 @@
                 btn.disabled = true;
             }
         }
+        // Not onclick="": the release CSP hashes the page's scripts, which turns
+        // off 'unsafe-inline' and with it every inline event handler.
+        document.getElementById('spotlightJoinBtn').addEventListener('click', requestJoin);
 
         // Update loading tips (only in default mode) - Launcher tips
         const loadingTips = [
@@ -697,7 +743,20 @@
         (function () {
             var query = new URLSearchParams(location.search);
             var volume = Math.min(1, Math.max(0, parseFloat(query.get('volume') || '0.5')));
-            if (query.get('music') !== '1' || !(volume > 0)) return;
+            var musicOn = query.get('music');
+            if (musicOn === null) {
+                // Tauri serves this page on the app origin without query params;
+                // the renderer's saved settings are readable via localStorage.
+                musicOn = '1';
+                try {
+                    var saved = JSON.parse(localStorage.getItem('dayz-launcher-settings') || '{}');
+                    if (saved.musicIntro === false || saved.musicMuted === true) musicOn = '0';
+                    if (typeof saved.musicVolume === 'number') {
+                        volume = Math.min(1, Math.max(0, saved.musicVolume));
+                    }
+                } catch (e) {}
+            }
+            if (musicOn !== '1' || !(volume > 0)) return;
             var audio = new Audio('loading_intro.ogg');
             audio.volume = volume;
             audio.play().catch(function () { /* no audio device: stay silent */ });

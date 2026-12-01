@@ -1,0 +1,88 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Day(Z) Beans Launcher",
+  "version": "1.7.0",
+  "identifier": "com.dayzbeans.launcher",
+  "build": {
+    "frontendDist": "../dist-angular/dayz-launcher/browser",
+    "devUrl": "http://127.0.0.1:4210",
+    "beforeDevCommand": "npx ng serve --host 127.0.0.1 --port 4210",
+    "beforeBuildCommand": "node scripts/build-angular.js"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Day(Z) Beans Launcher",
+        "url": "loading.html",
+        "width": 1600,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "decorations": false,
+        "transparent": false,
+        "resizable": true,
+        "visible": false,
+        "backgroundColor": "#1a1a2e"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob: https:; connect-src 'self' ipc: http://ipc.localhost https://api.dayzbeanslauncher.com https://staging-api.dayzbeanslauncher.com https://glitchtip.dayzbeanslauncher.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.twitch.tv; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; font-src 'self' data:; media-src 'self' data: blob: https:; connect-src 'self' ipc: http://ipc.localhost https://api.dayzbeanslauncher.com https://staging-api.dayzbeanslauncher.com https://glitchtip.dayzbeanslauncher.com http://127.0.0.1:* ws://127.0.0.1:*; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.twitch.tv; object-src 'none'; base-uri 'self'; form-action 'none'"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "dayzbeans"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "deb",
+      "appimage"
+    ],
+    "icon": [
+      "../src/assets/dayz_beans_launcher_256.png",
+      "../src/assets/dayz_beans_launcher.ico"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
+      "deb": {
+        "depends": []
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "../src/assets/dayz_beans_launcher.ico",
+        "installerHooks": "./windows/installer-hooks.nsh",
+        "displayLanguageSelector": false,
+        "headerImage": "./windows/installer-header.bmp",
+        "sidebarImage": "./windows/installer-sidebar.bmp"
+      },
+      "wix": {
+        "bannerPath": "./windows/installer-banner.bmp",
+        "dialogImagePath": "./windows/installer-dialog.bmp"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "resources": {
+      "resources/libsteam_api.so": "libsteam_api.so",
+      "resources/steam_api64.dll": "steam_api64.dll",
+      "resources/libsteam_api.dylib": "libsteam_api.dylib"
+    }
+  }
+}

@@ -8,6 +8,8 @@ import { spawn } from 'child_process';
 import { getApiUrls } from './config/environment';
 import { BUILD_ENV } from './config/build-env';
 import { peekAnonymousId } from './anonymous-id';
+import { detectLinuxInstall } from './linux-install';
+import { LinuxInstallKind, linuxUpdateRoute } from './linux-install-policy';
 
 // Check if we're in development mode
 const args = process.argv.slice(1);
@@ -83,6 +85,43 @@ interface UpdateCheckResult {
   fileSize?: number;
   checksum?: string;
   error?: string;
+  /** Linux only: how this launcher was installed (linux-install-policy.ts). */
+  installKind?: LinuxInstallKind;
+  /** False when the install belongs to a package manager: offer, never replace. */
+  selfUpdate?: boolean;
+  /** AUR / Flatpak: "or update with your package manager". */
+  packageManagerHint?: boolean;
+}
+
+/**
+ * A package-managed Linux install (deb, rpm, AUR, Flatpak, unpacked tar.gz) is never
+ * replaced by the updater: the update is offered with a download of its own format.
+ * Re-detected here rather than read from a manifest the renderer handed back.
+ */
+async function linuxSelfUpdateBlocked(): Promise<LinuxInstallKind | null> {
+  if (process.platform !== 'linux') return null;
+  const kind = await detectLinuxInstall();
+  return linuxUpdateRoute(kind, '').selfUpdate ? null : kind;
+}
+
+/**
+ * `update-available` is a one-way push with no buffer (the Tauri build buffers it),
+ * and Angular may not have subscribed yet when the startup check answers. Sent once
+ * the page has loaded and again a little later; the banner shows a version once and
+ * ignores repeats the player already dismissed.
+ */
+const OFFER_RESEND_MS = 10_000;
+
+function offerToRenderer(result: UpdateCheckResult): void {
+  const send = () => {
+    sendToRenderer('update-available', result);
+    setTimeout(() => sendToRenderer('update-available', result), OFFER_RESEND_MS);
+  };
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once('did-finish-load', send);
+  } else {
+    send();
+  }
 }
 
 /**
@@ -215,7 +254,7 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       console.warn('⚠️ Update manifest carries no fileChecksum; an automatic install will refuse it.');
     }
 
-    return {
+    const result: UpdateCheckResult = {
       updateAvailable,
       currentVersion,
       latestVersion: versionInfo.version,
@@ -225,6 +264,19 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       fileSize: versionInfo.fileSize,
       checksum: versionInfo.fileChecksum
     };
+
+    // The registered Linux artifact is the AppImage. A .deb/.rpm/AUR/Flatpak/tar.gz
+    // install gets the same release, pointed at its own format.
+    if (platform === 'linux') {
+      const installKind = await detectLinuxInstall();
+      const route = linuxUpdateRoute(installKind, apiUrls.apiUrl);
+      result.installKind = installKind;
+      result.selfUpdate = route.selfUpdate;
+      result.packageManagerHint = route.packageManagerHint;
+      if (route.downloadUrl) result.downloadUrl = route.downloadUrl;
+    }
+
+    return result;
     
   } catch (error) {
     console.error('❌ Update check failed:', error);
@@ -368,7 +420,15 @@ export async function checkForUpdatesOnStartup(enabled: boolean): Promise<void> 
     
     if (result.updateAvailable && !result.error) {
       console.log('🔄 Update available, auto-download enabled:', autoDownloadEnabled);
-      
+
+      if (result.selfUpdate === false) {
+        // Package-managed Linux install: nothing is downloaded or replaced. The
+        // renderer shows the offer (translated) with a download of the right format.
+        console.log(`🔄 ${result.installKind} install: offering the update, not installing it`);
+        offerToRenderer(result);
+        return;
+      }
+
       if (autoDownloadEnabled && result.downloadUrl) {
         // Auto-download and install
         const success = await downloadAndInstallUpdate(result);
@@ -519,7 +579,13 @@ export async function downloadAndInstallUpdate(updateInfo: UpdateCheckResult): P
     console.error('❌ No download URL provided');
     return false;
   }
-  
+
+  const blocked = await linuxSelfUpdateBlocked();
+  if (blocked) {
+    console.log(`🔄 ${blocked} install: refusing to replace a package-managed launcher`);
+    return false;
+  }
+
   if (isDownloading) {
     console.log('⏳ Download already in progress');
     return false;
@@ -626,7 +692,10 @@ async function installUpdate(installerPath: string, isWindows: boolean, isLinux:
     console.log('🪟 Installing Windows update silently...');
     
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(installerPath, ['/S'], {
+      // A silent NSIS install starts nothing afterwards unless asked: --force-run
+      // for electron-builder's installer, /R for the Tauri one. With /S alone the
+      // launcher closed right after the splash (startup update) and stayed closed.
+      const child = spawn(installerPath, ['/S', '--force-run', '/R'], {
         detached: true,
         stdio: 'ignore'
       });
@@ -672,11 +741,18 @@ async function installUpdate(installerPath: string, isWindows: boolean, isLinux:
 
     console.log('✅ AppImage replaced, restarting...');
     
-    // Restart the app
-    spawn(currentAppImage, [], {
+    // Restart the app once this process is gone: started straight away, the new
+    // AppImage found the single-instance lock still held, handed over to the
+    // exiting launcher and quit. Capped at 30 s.
+    spawn('sh', [
+      '-c',
+      'i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done; exec "$0"',
+      currentAppImage,
+      String(process.pid)
+    ], {
       detached: true,
       stdio: 'ignore'
-    });
+    }).unref();
     
     app.quit();
     

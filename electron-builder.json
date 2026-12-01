@@ -17,11 +17,17 @@
   ],
   "extraResources": [
     {
+      // Only the icons the main process reads via process.resourcesPath
+      // (main.ts, ipc-handlers.ts, update-service.ts, event-reminders.ts).
+      // The rest of src/assets already ships inside the Angular bundle.
       "from": "src/assets",
       "to": "assets",
-      "filter": ["**/*"]
+      "filter": ["dayz_beans_launcher.ico", "dayz_beans_launcher_256.png"]
     }
   ],
+  // Ship only the locales the launcher actually supports (see translation.service.ts)
+  // — Electron ships ~60 .pak files otherwise.
+  "electronLanguages": ["en-US", "en-GB", "fr", "de", "es", "ru", "pl", "pt-BR", "pt-PT", "it", "cs", "tr", "ja", "zh-CN", "zh-TW"],
   "asar": true,
   "asarUnpack": [
     "**/*.node"
@@ -41,7 +47,9 @@
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
     "installerIcon": "build/icon.ico",
-    "uninstallerIcon": "build/icon.ico"
+    "uninstallerIcon": "build/icon.ico",
+    // Switching back from the Tauri build removes it (installer/electron-switch-from-tauri.nsh)
+    "include": "installer/electron-switch-from-tauri.nsh"
   },
   "mac": {
     "icon": "build/icon.icns",
@@ -62,5 +70,10 @@
   },
   "deb": {
     "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"]
+  },
+  "rpm": {
+    // Same libraries as the .deb. Rich "(a or b)" dependencies (rpm >= 4.13) cover
+    // both Fedora/Nobara names and openSUSE names in one package.
+    "depends": ["(gtk3 or libgtk-3-0)", "(libnotify or libnotify4)", "(nss or mozilla-nss)", "(libXScrnSaver or libXss1)", "(libXtst or libXtst6)", "xdg-utils", "at-spi2-core", "(libuuid or libuuid1)", "(libsecret or libsecret-1-0)"]
   }
 }

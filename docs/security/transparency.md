@@ -84,6 +84,7 @@ sent and no connection to GlitchTip is opened.
 | Steam `steamapps` / Workshop content folder | read | Detect which mods you already have and how large they are |
 | `%APPDATA%/Day(Z) Beans Launcher` (or the platform equivalent, `app.getPath('userData')`) | read, write | Settings, cache, and `app-debug.log` / `protocol-debug.log` |
 | A folder you pick yourself via the file dialog | read | Only when you use "Browse" to point the launcher at your DayZ install |
+| `<Documents>/dzsalauncher/settings.json` (DZSA Launcher's settings) | read | Only to offer moving your DZSA favourites, hidden servers, join history and launch options over. Detecting it returns counts only; the values are read when you choose to import. DZSA's tracking `guid` is never imported |
 | A DayZ server running on this PC (Direct Connect) | read | Its `serverDZ.cfg` and the `meta.cpp` / `mod.cpp` of the mod folders on its command line, to show the server's name and required mods. A mod that is not on the Workshop is linked into the `!dzbl` folder only when you choose **Load local mods** |
 
 The mod junctions and symlinks the launcher creates are the standard mechanism
@@ -134,6 +135,7 @@ drifts from the code, so it cannot quietly fall out of date.
 - `verify-dayz-installation` — locate `DayZ_x64.exe`
 - `verify-dayz-path` — check that a folder you selected really is a DayZ install
 - `find-dayz-edition` — locate the install of one DayZ edition (stable or Experimental), so an Experimental server is only joined with the Experimental client
+- `get-dayz-game-version` — read the installed build number of one DayZ edition from the version resource of `DayZ_x64.exe`, without running it, so a join can warn you when your game and the server disagree. Reads the file only; an unreadable version is reported as unknown and the warning is skipped
 - `get-spotlight-server-id` — read and clear a pending `dayz://` join request
 
 ### Servers and pings
@@ -191,6 +193,28 @@ Direct Connect, for servers the public list does not show:
 - `set-close-to-tray` / `set-minimize-to-tray` — window behaviour
 - `start-minimized` — start hidden in the tray
 - `set-auto-download` / `set-auto-install` — update behaviour
+
+### Moving from DZSA Launcher
+
+- `dzsa-import-detect` — look for DZSA Launcher's `settings.json` in your Documents
+  folder and report what it holds as counts and yes/no flags (favourites, hidden
+  servers, join history, DayZ path, in-game name, launch parameters, a saved server
+  password), never the values
+- `dzsa-import-read` — read those values once you choose to import; the saved server
+  password is applied only if you tick **import password too**
+
+### Event reminders
+
+"Remind me" on a boosted event. Reminders are kept in launcher settings (at most 100)
+and each shows one desktop notification 30 minutes before the event starts; nothing
+fires while the launcher is closed. Clicking the notification opens the Events
+category at that server (a message the main process sends to the UI, not a channel the UI can call).
+
+- `event-reminder-list` — the ids of the events you set a reminder for
+- `event-reminder-set` — remember one event (id, title, server name and id, start time)
+- `event-reminder-remove` — forget one event
+- `event-reminder-reconcile` — update moved events and drop cancelled ones, from the
+  event list the UI just loaded
 
 ### Window and application
 

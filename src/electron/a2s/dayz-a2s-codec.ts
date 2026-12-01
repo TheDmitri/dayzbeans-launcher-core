@@ -44,6 +44,19 @@ export function editionFromAppId(appId: number | null | undefined): GameEditionK
   return appId === DAYZ_APP_IDS.experimental ? 'experimental' : 'stable';
 }
 
+/**
+ * Whether a server is first person only, from its keywords and version. The meaning of
+ * "no3rd" flipped with the game: up to 1.28 it marked 1PP servers, from 1.29 it marks 3PP
+ * ones. An unreadable version is read as a current one. Same rule as the backend's
+ * Perspective.fromA2s.
+ */
+export function firstPersonFromKeywords(keywords: readonly string[], version: string | null | undefined): boolean {
+  const no3rd = keywords.includes('no3rd');
+  const [major, minor] = (version ?? '').split('.').map(part => Number.parseInt(part, 10));
+  const beforeFlip = Number.isFinite(major) && Number.isFinite(minor) && (major < 1 || (major === 1 && minor < 29));
+  return beforeFlip ? no3rd : !no3rd;
+}
+
 const HEADER_SINGLE = 0xffffffff | 0; // -1 as int32
 const HEADER_SPLIT = 0xfffffffe | 0; // -2 as int32
 

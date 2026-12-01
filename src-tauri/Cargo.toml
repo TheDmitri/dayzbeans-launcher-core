@@ -1,0 +1,66 @@
+[workspace]
+members = ["crates/launcher-core"]
+
+[workspace.package]
+version = "1.7.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package]
+name = "dayz-beans-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lib]
+name = "dayz_beans_launcher_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-store = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+tauri-plugin-os = "2"
+tauri-plugin-single-instance = "2"
+launcher-core = { path = "crates/launcher-core" }
+serde.workspace = true
+serde_json.workspace = true
+libloading = "0.8"
+rand = "0.9"
+tauri-plugin-deep-link = "2"
+
+# Reads the Electron build's localStorage (a Chromium LevelDB) on first start,
+# so a player moving from Electron keeps their favourites and settings. Always
+# opened on a copy in the temp dir: this crate recovers the write-ahead log on
+# open, which must never touch the player's own directory.
+rusty-leveldb = "4"
+
+[target.'cfg(windows)'.dependencies]
+# One MessageBox, for the only failure that happens before a window can exist:
+# a missing WebView2 runtime. Already in the tree via tauri.
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+# tauri-plugin-deep-link 2.6.x fills `ini::ParseOption` fields that were removed
+# in rust-ini 0.21.2; pin the last compatible release (linux-only dep of the plugin).
+[target.'cfg(target_os = "linux")'.dependencies]
+rust-ini = "=0.21.1"
+
+[features]
+# Embed the Angular bundle; without it the devUrl from tauri.conf.json is used.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"

@@ -12,6 +12,7 @@ import { logToFile, getLogFilePath } from './logger';
 // Import services
 import { getMainWindow, setCloseToTray, setIsMinimizedToTray, getIsMinimizedToTray } from './main';
 import { launchDayZ, killDayZProcesses, findDayZExecutable, validateAndFixDayZPath } from './dayz-launcher';
+import { readDayZGameVersion } from './dayz-game-version';
 import { scanDayZProfiles, cloneDayZProfile, detectProfileDrift, resolveProfilesFolder } from './dayz-profiles';
 import { downloadAndVerifyMods, createModJunctions, cancelDownloadProcess, sweepModUpdates, beginJoinPhase } from './mod-management';
 import { pingServer } from './ping-service';
@@ -29,6 +30,7 @@ import {
   type SnapshotFs
 } from './snapshot-store';
 import { getActualDayZWorkshopPath, findUninstalledDayZFolder } from './platform-utils';
+import { detectDzsaImport, readDzsaImport } from './dzsa-import-io';
 import { isAllowedExternalUrl } from './external-url';
 import { GAME_EDITIONS, editionOf } from './dayz-install-locator';
 import { discoverLocalServers, queryAddress } from './local-servers/local-server-discovery';
@@ -657,6 +659,11 @@ export function registerIPCHandlers(): void {
   handle('find-dayz-edition', z.tuple([z.enum(['stable', 'experimental'])]), async (edition) =>
     findDayZExecutable(GAME_EDITIONS[edition]));
 
+  // Installed game build of one edition, read from DayZ_x64.exe without running it. The
+  // join flow compares it with the server's version; null means unknown and skips that.
+  handle('get-dayz-game-version', z.tuple([z.enum(['stable', 'experimental'])]), async (edition) =>
+    readDayZGameVersion(GAME_EDITIONS[edition]));
+
   // DayZ path verification handler (with specific path)
   handle('verify-dayz-path', z.tuple([FilesystemPathSchema]), async (dayzPath) => {
     try {
@@ -829,10 +836,6 @@ export function registerIPCHandlers(): void {
         store.set('settings.windowMode', settings.windowMode);
       }
       
-      if (settings.serverPassword !== undefined) {
-        store.set('settings.serverPassword', settings.serverPassword);
-      }
-      
       if (settings.noPause !== undefined) {
         store.set('settings.noPause', settings.noPause);
       }
@@ -886,6 +889,28 @@ export function registerIPCHandlers(): void {
     } catch (error) {
       console.error('❌ Error saving settings to electron-store:', error);
       return false;
+    }
+  });
+
+  // DZSA Launcher migration. `app.getPath('documents')` resolves the real Documents
+  // known folder (OneDrive-redirected included), which is where DZSA's
+  // Environment.SpecialFolder.Personal lands. Detect returns counts only; read
+  // returns the values the user chose to import — see dzsa-import.ts.
+  handle('dzsa-import-detect', NO_ARGS, async () => {
+    try {
+      return await detectDzsaImport(app.getPath('documents'));
+    } catch (error) {
+      logToFile(`DZSA import detect failed: ${(error as Error).message}`);
+      return null;
+    }
+  });
+
+  handle('dzsa-import-read', NO_ARGS, async () => {
+    try {
+      return await readDzsaImport(app.getPath('documents'));
+    } catch (error) {
+      logToFile(`DZSA import read failed: ${(error as Error).message}`);
+      return null;
     }
   });
 

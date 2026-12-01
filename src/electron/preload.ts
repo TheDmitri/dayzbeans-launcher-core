@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
-import type { ElectronAPI, ServerData, OpenDialogOptions, NotificationOptions } from './types/electron-api';
+import type { ElectronAPI, ServerData, OpenDialogOptions, NotificationOptions, EventReminderInput, EventReminderReconcileInput, EventReminderOpenRequest } from './types/electron-api';
 
 /**
  * Preload script for Electron
@@ -76,6 +76,7 @@ const VALID_CHANNELS = [
   'protocol-action',
   'verify-dayz-installation',
   'find-dayz-edition',
+  'get-dayz-game-version',
   'list-dayz-profiles',
   'clone-dayz-profile',
   'check-dayz-profile-drift',
@@ -235,6 +236,19 @@ const electronAPI: ElectronAPI = {
   // Notifications
   showNotification: (options: NotificationOptions) => ipcRenderer.invoke('show-notification', options),
 
+  // Event reminders, persisted and scheduled in the main process (OS notification 30 min before)
+  eventReminders: {
+    list: () => ipcRenderer.invoke('event-reminder-list'),
+    set: (reminder: EventReminderInput) => ipcRenderer.invoke('event-reminder-set', reminder),
+    remove: (eventId: string) => ipcRenderer.invoke('event-reminder-remove', eventId),
+    reconcile: (input: EventReminderReconcileInput) => ipcRenderer.invoke('event-reminder-reconcile', input),
+    onOpen: (callback: (request: EventReminderOpenRequest) => void) => {
+      const subscription = (_event: IpcRendererEvent, request: EventReminderOpenRequest) => callback(request);
+      ipcRenderer.on('event-reminder-open', subscription);
+      return () => ipcRenderer.removeListener('event-reminder-open', subscription);
+    },
+  },
+
   // Updates
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
@@ -265,6 +279,7 @@ const electronAPI: ElectronAPI = {
   // DayZ Installation Verification
   verifyDayZInstallation: () => ipcRenderer.invoke('verify-dayz-installation'),
   findDayZEdition: (edition: 'stable' | 'experimental') => ipcRenderer.invoke('find-dayz-edition', edition),
+  getDayZGameVersion: (edition: 'stable' | 'experimental') => ipcRenderer.invoke('get-dayz-game-version', edition),
   verifyDayZPath: (dayzPath: string) => ipcRenderer.invoke('verify-dayz-path', dayzPath),
   listDayZProfiles: () => ipcRenderer.invoke('list-dayz-profiles'),
   cloneDayZProfile: (sourceName: string, sourceDirectory: string, newName: string) =>
@@ -273,6 +288,11 @@ const electronAPI: ElectronAPI = {
   openProfilesFolder: () => ipcRenderer.invoke('open-profiles-folder'),
   resolveProfilesFolder: () => ipcRenderer.invoke('resolve-profiles-folder'),
   saveSettings: (settings: any) => ipcRenderer.invoke('save-settings', settings),
+
+  // DZSA Launcher migration (see electron/dzsa-import.ts). Detect returns counts
+  // and presence flags only; read returns the full snapshot after the user opted in.
+  dzsaImportDetect: () => ipcRenderer.invoke('dzsa-import-detect'),
+  dzsaImportRead: () => ipcRenderer.invoke('dzsa-import-read'),
 
   // DayZ Process Management
   isDayZRunning: () => ipcRenderer.invoke('is-dayz-running'),

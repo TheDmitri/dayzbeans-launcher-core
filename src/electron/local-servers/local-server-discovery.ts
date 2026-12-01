@@ -33,7 +33,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { logToFile } from '../logger';
 import { queryDayZServer, broadcastInfo, DayZQueryResult } from '../a2s/a2s-client';
-import { editionFromAppId } from '../a2s/dayz-a2s-codec';
+import { editionFromAppId, firstPersonFromKeywords } from '../a2s/dayz-a2s-codec';
 import {
   DEFAULT_STEAM_QUERY_PORT,
   LOCAL_QUERY_PORTS,
@@ -386,7 +386,7 @@ function probeFromQuery(
     appId: info.appId,
     edition: info.appId ? editionFromAppId(info.appId) : (local?.experimental ? 'experimental' : 'stable'),
     passwordProtected: info.passwordProtected || !!local?.config?.hasPassword,
-    firstPerson: info.keywords.includes('no3rd'),
+    firstPerson: firstPersonFromKeywords(info.keywords, info.version),
     pingMs: answer.pingMs,
     mods: fromRules ?? local?.workshopMods ?? null,
     // On this PC the folders are authoritative; elsewhere the id-0 entries are all we have.

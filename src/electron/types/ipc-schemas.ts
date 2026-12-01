@@ -516,7 +516,12 @@ export const UpdateCheckResultSchema = z.object({
   isMandatory: z.boolean().optional(),
   fileSize: z.number().nonnegative().optional(),
   checksum: z.string().max(256).optional(),
-  error: z.string().max(4096).optional()
+  error: z.string().max(4096).optional(),
+  // Linux install routing (linux-install-policy.ts). Informational on the way back
+  // in: the main process re-detects before it ever downloads or replaces anything.
+  installKind: z.enum(['appimage', 'deb', 'rpm', 'pacman', 'flatpak', 'tarball']).optional(),
+  selfUpdate: z.boolean().optional(),
+  packageManagerHint: z.boolean().optional()
 });
 
 export type UpdateCheckResultInput = z.infer<typeof UpdateCheckResultSchema>;

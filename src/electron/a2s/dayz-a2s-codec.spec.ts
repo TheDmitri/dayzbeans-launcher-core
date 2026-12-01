@@ -5,6 +5,7 @@ import {
   classifyReply,
   decodeDayZRules,
   editionFromAppId,
+  firstPersonFromKeywords,
   infoRequest,
   parseInfo,
   parseRules,
@@ -122,6 +123,23 @@ describe('dayz-a2s-codec', () => {
 
     it('reports the password flag', () => {
       expect(parseInfo(infoBody({ password: true })).passwordProtected).toBeTrue();
+    });
+  });
+
+  describe('perspective', () => {
+    it('reads no3rd as first person up to 1.28', () => {
+      expect(firstPersonFromKeywords(['battleye', 'no3rd'], '1.28.160123')).toBeTrue();
+      expect(firstPersonFromKeywords(['battleye'], '1.28.160123')).toBeFalse();
+    });
+
+    it('reads no3rd as third person from 1.29', () => {
+      expect(firstPersonFromKeywords(['battleye', 'no3rd'], '1.29.163709')).toBeFalse();
+      expect(firstPersonFromKeywords(['battleye'], '1.30.164289')).toBeTrue();
+    });
+
+    it('reads an unknown version as a current one', () => {
+      expect(firstPersonFromKeywords(['no3rd'], null)).toBeFalse();
+      expect(firstPersonFromKeywords([], 'garbage')).toBeTrue();
     });
   });
 

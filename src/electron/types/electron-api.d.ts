@@ -126,6 +126,29 @@ export interface DayZProfileDriftResult {
   error?: string;
 }
 
+/** A Steam friend playing DayZ right now (Tauri `steam-get-friends-playing`). */
+export interface SteamFriendPlaying {
+  steamId: string;
+  name: string;
+  /** The server's address; null while the friend is in DayZ's menus. */
+  ip: string | null;
+  port: number;
+  queryPort: number;
+}
+
+export interface SteamFriendsPlayingResponse {
+  success: boolean;
+  friends?: SteamFriendPlaying[];
+  error?: string;
+}
+
+/** A friend's avatar as raw RGBA pixels from the local Steam client; null while it loads. */
+export interface SteamFriendAvatarResponse {
+  success: boolean;
+  avatar?: { width: number; height: number; rgba: number[] } | null;
+  error?: string;
+}
+
 export interface SteamUserInfo {
   success: boolean;
   steamId?: string;
@@ -280,6 +303,42 @@ export interface NotificationOptions {
   icon?: string;
 }
 
+/** A "Remind me" for a boosted event; the main process notifies 30 min before startAt. */
+export interface EventReminderInput {
+  eventId: string;
+  title: string;
+  serverName?: string;
+  /** Backend server id: a click on the notification opens the Events category at this row. */
+  serverId?: number;
+  /** ISO instant of the event start. */
+  startAt: string;
+}
+
+/** Fresh events read from the Events category; `complete` = every page, no filter applied. */
+export interface EventReminderReconcileInput {
+  events: EventReminderInput[];
+  complete: boolean;
+}
+
+/** Sent by the main process when the player clicks a reminder notification. */
+export interface EventReminderOpenRequest {
+  eventId: string;
+  serverId?: number;
+}
+
+export interface EventRemindersAPI {
+  /** Event ids with a stored reminder. */
+  list: () => Promise<string[]>;
+  /** Store and schedule; resolves to the updated id list. */
+  set: (reminder: EventReminderInput) => Promise<string[]>;
+  /** Remove and unschedule; resolves to the updated id list. */
+  remove: (eventId: string) => Promise<string[]>;
+  /** Update moved events and drop cancelled ones; resolves to the updated id list. */
+  reconcile: (input: EventReminderReconcileInput) => Promise<string[]>;
+  /** Notification clicked: open that event. Returns an unsubscribe function. */
+  onOpen: (callback: (request: EventReminderOpenRequest) => void) => () => void;
+}
+
 export interface UpdateCheckResult {
   updateAvailable: boolean;
   currentVersion: string;
@@ -414,6 +473,51 @@ export interface ModUpdateSweepProgress {
   error?: string;
 }
 
+/** A server DZSA Launcher remembers (main: dzsa-import.ts). */
+export interface DzsaEndpoint {
+  ip: string;
+  port: number;
+}
+
+export interface DzsaJoinEntry {
+  endpoint: DzsaEndpoint;
+  joined: string | null;
+}
+
+export interface DzsaSettingsSnapshot {
+  sourcePath: string;
+  dayzPath?: string;
+  ingameName?: string;
+  additionalParameters?: string;
+  lastPassword?: string;
+  additionalMods?: string;
+  window?: boolean;
+  noPause?: boolean;
+  noSplash?: boolean;
+  noBenchmark?: boolean;
+  scriptDebug?: boolean;
+  discordPresence?: boolean;
+  maxPing?: number;
+  favourites: DzsaEndpoint[];
+  hidden: DzsaEndpoint[];
+  latestJoined: DzsaJoinEntry[];
+}
+
+export interface DzsaImportPreview {
+  found: boolean;
+  settingsPath: string;
+  favourites: number;
+  hidden: number;
+  joinHistory: number;
+  hasDayZPath: boolean;
+  hasIngameName: boolean;
+  hasLaunchParameters: boolean;
+  hasServerPassword: boolean;
+  /** Values, not presence: the two imported settings that change how the game starts. */
+  startsWindowed: boolean;
+  noPause: boolean;
+}
+
 export interface ElectronAPI {
   // Spotlight
   getSpotlightServerId: () => Promise<{ serverId: number | null; joinRequested: boolean }>;
@@ -448,6 +552,9 @@ export interface ElectronAPI {
   isModInstalledOnDisk: (workshopId: string) => Promise<boolean>;
   getInstalledModsFromDisk: () => Promise<string[]>;
   getSteamUserInfo: () => Promise<SteamUserInfo>;
+  /** Tauri only: the Electron shell has no friends bridge. */
+  getSteamFriendsPlaying?: () => Promise<SteamFriendsPlayingResponse>;
+  getSteamFriendAvatar?: (steamId: string) => Promise<SteamFriendAvatarResponse>;
   getSteamSubscribedItems: () => Promise<SteamSubscribedItemsResponse>;
   getSteamSubscribedItemsFast: () => Promise<SteamSubscribedItemsResponse & { loadTime?: number }>;
   steamSubscribeItem: (publishedFileId: string) => Promise<SteamItemResponse>;
@@ -473,6 +580,9 @@ export interface ElectronAPI {
 
   // Notifications
   showNotification: (options: NotificationOptions) => Promise<void>;
+
+  /** Persisted event reminders (main process schedules the OS notification). */
+  eventReminders: EventRemindersAPI;
 
   // Updates
   checkForUpdates: () => Promise<UpdateCheckResult>;
@@ -532,6 +642,8 @@ export interface ElectronAPI {
 
   /** Executable path of each installed DayZ client, null when it is not installed. */
   findDayZEdition: (edition: 'stable' | 'experimental') => Promise<string | null>;
+  /** Installed game build of that edition ("1.29.162510", or "1.29" when the exe holds no build), null when unknown. */
+  getDayZGameVersion: (edition: 'stable' | 'experimental') => Promise<string | null>;
   /** Mute flipped from the taskbar thumbnail button or the tray menu; returns an unsubscribe. */
   onMusicMuteChanged: (callback: (muted: boolean) => void) => () => void;
 
@@ -557,6 +669,10 @@ export interface ElectronAPI {
   resolveProfilesFolder: () => Promise<ResolveProfilesFolderResult>;
 
   saveSettings: (settings: any) => Promise<boolean>;
+
+  // DZSA Launcher migration (main: dzsa-import.ts)
+  dzsaImportDetect: () => Promise<DzsaImportPreview | null>;
+  dzsaImportRead: () => Promise<DzsaSettingsSnapshot | null>;
 
   /**
    * DayZ Process Management

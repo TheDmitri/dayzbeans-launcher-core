@@ -8,39 +8,33 @@
  * --------------------------------------
  * The renderer reports through `@sentry/angular` (see
  * services/core/sentry.service.ts) and talks to GlitchTip directly over HTTP.
- * The usual `@sentry/electron` setup instead funnels renderer events through IPC
- * into the main process, which requires `@sentry/electron/preload` to load inside
- * the preload script. That cannot work here: the renderer runs with
- * `sandbox: true` (main.ts), and a sandboxed preload only gets a restricted
- * `require` — it cannot resolve an npm package unless the preload is bundled,
- * and preload.ts is compiled by plain `tsc`, not bundled.
  *
- * So the two processes report independently to the same project, tagged by
- * `process` so they can be told apart. Each carries its own copy of the Sentry
- * core; harmless, because they are separate OS processes with no shared state.
+ * The main process does NOT use `@sentry/electron`: that SDK drags @sentry/node
+ * and its whole OpenTelemetry auto-instrumentation tree (~110 MB of
+ * node_modules shipped to every user) to report errors from a process that is
+ * not a server. Instead:
  *
- * WHAT THIS BUYS
- * --------------
- * Everything the renderer SDK cannot see: main-process exceptions, unhandled
- * rejections, update-service failures, and native crashes.
+ * - native crashes go through Electron's built-in `crashReporter`, which posts
+ *   the minidump to GlitchTip's Sentry-compatible minidump endpoint;
+ * - main-process JS errors (uncaughtException / unhandledRejection) are posted
+ *   as a minimal Sentry envelope over plain `https` — no SDK, no deps.
  */
 
-import { app } from 'electron';
+import { app, crashReporter } from 'electron';
+import * as https from 'https';
+import * as crypto from 'crypto';
 import Store from 'electron-store';
-import * as Sentry from '@sentry/electron/main';
 import { BUILD_ENV } from './config/build-env';
 
 /**
  * Crash reporting is opt-out (Settings → Privacy). This is read here rather than
- * checked at each capture site on purpose: when it is off, `Sentry.init` is never
- * called, so no SDK is loaded into the process, no transport exists, and no
- * connection to GlitchTip is ever opened. "Disabled" means nothing is sent, not
- * that sending is filtered — which is the only version of the claim that survives
- * someone watching the traffic.
+ * checked at each capture site on purpose: when it is off, `crashReporter` is
+ * never started and no transport to GlitchTip is ever opened. "Disabled" means
+ * nothing is sent, not that sending is filtered — which is the only version of
+ * the claim that survives someone watching the traffic.
  *
- * `save-settings` (ipc-handlers.ts) writes this key, so the value here is the one
- * chosen during the previous session. The SDK must initialize before any window
- * exists, so a change takes effect on the next launch.
+ * `save-settings` (ipc-handlers.ts) writes this key, so the value here is the
+ * one chosen during the previous session. A change takes effect on next launch.
  */
 const settingsStore = new Store();
 const crashReportingEnabled = settingsStore.get('settings.crashReporting', true) !== false;
@@ -67,116 +61,149 @@ const DEVELOPMENT_DSN = 'https://d48872f28f124e1080998a4f1b6ac11e@glitchtip.dayz
 
 const isProductionBuild = app.isPackaged && BUILD_ENV === 'production';
 const environmentTag = app.isPackaged ? BUILD_ENV : 'development';
+const release = `dayz-beans-launcher@${app.getVersion()}`;
 
 const dsn = crashReportingEnabled ? (isProductionBuild ? PRODUCTION_DSN : DEVELOPMENT_DSN) : null;
+const parsedDsn = dsn ? parseDsn(dsn) : null;
 
-if (!crashReportingEnabled) {
-  console.log('ℹ️ Crash reporting disabled by user setting — GlitchTip SDK not initialized');
+/** https://key@host/project -> { envelopeUrl, minidumpUrl } for GlitchTip. */
+function parseDsn(value: string): { envelopeUrl: string; minidumpUrl: string } | null {
+  const match = /^https:\/\/([0-9a-f]+)@([^/]+)\/(\d+)$/.exec(value);
+  if (!match) {
+    return null;
+  }
+  const [, key, host, project] = match;
+  return {
+    envelopeUrl: `https://${host}/api/${project}/envelope/?sentry_key=${key}&sentry_version=7`,
+    minidumpUrl: `https://${host}/api/${project}/minidump/?sentry_key=${key}`,
+  };
 }
 
-if (dsn) {
-  Sentry.init({
-    dsn,
-    environment: environmentTag,
+if (!crashReportingEnabled) {
+  console.log('ℹ️ Crash reporting disabled by user setting — GlitchTip reporting not initialized');
+}
 
-    // Ties an issue to the version that produced it. Matches the renderer, which
-    // reports the same version, so both sides group under one release.
-    release: `dayz-beans-launcher@${app.getVersion()}`,
-
-    // Distinguishes main-process issues from renderer ones at a glance, since
-    // both report into the same project.
-    initialScope: {
-      tags: { process: 'main' },
+if (parsedDsn) {
+  // Native crashes (main or renderer): the minidump lands in GlitchTip as a
+  // crash report. Renderer JS errors still go through @sentry/angular; main JS
+  // errors go through the envelope path below.
+  crashReporter.start({
+    productName: 'DayZ Beans Launcher',
+    submitURL: parsedDsn.minidumpUrl,
+    uploadToServer: true,
+    compress: true,
+    globalExtra: {
+      'sentry[release]': release,
+      'sentry[environment]': environmentTag,
+      'sentry[tags][process]': 'main',
     },
+  });
 
-    // GlitchTip does not implement the sessions API, so release-health envelopes
-    // are rejected on arrival. `mainProcessSessionIntegration` is on by default
-    // and would send them on every launch and quit — pure wasted traffic.
-    //
-    // Note this is NOT the `autoSessionTracking: false` that GlitchTip's own
-    // Electron page suggests: that option was removed in Sentry v8 and would not
-    // type-check against @sentry/electron 7.x.
-    integrations: (defaults) =>
-      defaults.filter((integration) => integration.name !== 'MainProcessSession'),
+  process.on('uncaughtException', (error) => {
+    console.error('Uncaught exception in main process:', error);
+    reportError(error);
+  });
 
-    // Traces are supported, but the main process does almost nothing worth
-    // tracing and every span costs bandwidth on a user's connection.
-    tracesSampleRate: 0,
-
-    // Screenshots are opt-in upstream and stay off: this is a game launcher, so a
-    // frame could contain a username, a server IP, or whatever else is on screen.
-    attachScreenshot: false,
-
-    // Off by default in the SDK, set explicitly because this file is published: no
-    // IP address, no cookies, no request headers are attached to an event.
-    sendDefaultPii: false,
-
-    // The Node SDK stamps `server_name` from os.hostname(), which on a home PC is
-    // routinely the owner's name ("marc-pc"). A crash report does not need to know
-    // which machine it came from -- the release and the stack decide what to fix.
-    serverName: 'redacted',
-
-    beforeSend: scrubPersonalPaths,
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection in main process:', reason);
+    reportError(reason instanceof Error ? reason : new Error(String(reason)));
   });
 }
 
 /**
- * Removes the account name from every path in an outgoing event.
- *
- * <p>A packaged launcher lives under the user's profile, so stack frames read
- * `C:\\Users\\Marc\\AppData\\Local\\Programs\\...`. That name is the person's, it
- * arrives without them ever typing it, and none of it helps fix a crash: the frame is
- * just as useful as `C:\\Users\\<user>\\...`.
- *
- * <p>Applied to the whole event rather than to stack frames alone, because the same
- * path turns up in exception messages, breadcrumbs and log lines.
+ * Posts one Sentry envelope carrying a minimal exception event. Fire-and-forget:
+ * reporting must never delay or crash the code path it is reporting on.
  */
-function scrubPersonalPaths<T>(event: T): T {
-  const HOME_DIRECTORIES = [
-    /([A-Za-z]:[\\/]+Users[\\/]+)[^\\/"']+/gi,  // Windows
-    /(\/Users\/)[^/"']+/g,                     // macOS
-    /(\/home\/)[^/"']+/g,                      // Linux
-  ];
-
-  // Objects already visited on this walk. A circular reference — an error with a
-  // `cause` chain that loops, a context object holding its own parent — would
-  // otherwise recurse until the stack overflows, and the catch below turns any throw
-  // into a dropped report. Losing the whole crash to a cycle is worse than leaving
-  // one already-scrubbed branch unvisited.
-  const seen = new WeakSet<object>();
-
-  const scrub = (value: unknown): unknown => {
-    if (typeof value === 'string') {
-      return HOME_DIRECTORIES.reduce((text, pattern) => text.replace(pattern, '$1<user>'), value);
-    }
-    if (value && typeof value === 'object') {
-      if (seen.has(value)) {
-        return value;
-      }
-      seen.add(value);
-    }
-    if (Array.isArray(value)) {
-      return value.map(scrub);
-    }
-    if (value && typeof value === 'object') {
-      for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-        (value as Record<string, unknown>)[key] = scrub(nested);
-      }
-    }
-    return value;
-  };
-
-  try {
-    return scrub(event) as T;
-  } catch {
-    // A crash report is never worth a crash. Drop the event rather than send one
-    // that was not scrubbed.
-    return null as T;
+function reportError(error: Error): void {
+  if (!parsedDsn) {
+    return;
   }
+  try {
+    const event = buildEvent(error);
+    const payload = JSON.stringify(event);
+    const envelope = `${JSON.stringify({ event_id: event['event_id'], sent_at: new Date().toISOString() })}\n`
+      + `${JSON.stringify({ type: 'event', length: payload.length })}\n`
+      + payload;
+
+    const request = https.request(parsedDsn.envelopeUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-sentry-envelope' },
+      timeout: 5000,
+    });
+    request.on('error', () => { /* never let reporting take the app down */ });
+    request.on('timeout', () => request.destroy());
+    request.end(envelope);
+  } catch {
+    // A crash report is never worth a crash.
+  }
+}
+
+function buildEvent(error: Error): Record<string, unknown> {
+  return {
+    event_id: crypto.randomBytes(16).toString('hex'),
+    timestamp: Date.now() / 1000,
+    platform: 'node',
+    level: 'error',
+    // Redacted on purpose, same rationale as before: os.hostname() on a home PC
+    // is routinely the owner's name and a crash report does not need it.
+    server_name: 'redacted',
+    release,
+    environment: environmentTag,
+    tags: { process: 'main' },
+    sdk: { name: 'dzbl-minimal-envelope', version: '1.0.0' },
+    exception: {
+      values: [{
+        type: error.name || 'Error',
+        value: error.message || String(error),
+        stacktrace: { frames: parseFrames(error.stack) },
+      }],
+    },
+  };
+}
+
+/**
+ * "at fn (file:line:col)" lines -> Sentry frames, oldest call last in the stack
+ * string but Sentry wants them reversed. Personal directories are scrubbed the
+ * same way scrubPersonalPaths used to do it for the SDK.
+ */
+function parseFrames(stack?: string): Record<string, unknown>[] {
+  if (!stack) {
+    return [];
+  }
+  const frames: Record<string, unknown>[] = [];
+  for (const line of stack.split('\n').slice(1)) {
+    const match = /at\s+(?:(.*?)\s+)?\(?([^()\s]+):(\d+):(\d+)\)?\s*$/.exec(line.trim());
+    if (!match) {
+      continue;
+    }
+    frames.push({
+      function: match[1] || '<anonymous>',
+      filename: scrubPersonalPaths(match[2]),
+      lineno: Number(match[3]),
+      colno: Number(match[4]),
+    });
+    if (frames.length >= 50) {
+      break;
+    }
+  }
+  return frames.reverse();
+}
+
+/**
+ * Removes the account name from every path in an outgoing event.
+ * A packaged launcher lives under the user's profile, so stack frames read
+ * `C:\\Users\\Marc\\AppData\\Local\\Programs\\...` — that name is the person's
+ * and none of it helps fix a crash.
+ */
+function scrubPersonalPaths(value: string): string {
+  return value
+    .replace(/([A-Za-z]:[\\/]+Users[\\/]+)[^\\/"']+/gi, '$1<user>')
+    .replace(/(\/Users\/)[^/"']+/g, '$1<user>')
+    .replace(/(\/home\/)[^/"']+/g, '$1<user>');
 }
 
 /**
  * True when main-process reporting is live. Only useful for logging — every
- * Sentry call is a safe no-op when the SDK was never initialized.
+ * report path is a safe no-op when the DSN was never configured.
  */
-export const isErrorReportingEnabled = Boolean(dsn);
+export const isErrorReportingEnabled = Boolean(parsedDsn);

@@ -261,11 +261,9 @@ export async function launchDayZ(
     console.log(`Adding mods: ${modList}`);
   }
 
-  // Determine the password to use (settings password overrides server password)
-  const serverPassword = store.get('settings.serverPassword', '');
-  const effectivePassword = (serverPassword && typeof serverPassword === 'string' && serverPassword.trim())
-    ? serverPassword.trim()
-    : (password && password.trim()) ? password.trim() : null;
+  // Only the password typed for this server. There is no Settings fallback any more:
+  // it sent one saved password to every server joined.
+  const effectivePassword = (password && password.trim()) ? password.trim() : null;
   
   if (effectivePassword) {
     args.push(`-password=${effectivePassword}`);

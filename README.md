@@ -93,6 +93,11 @@ stay proprietary.
 | Auto-update | |
 | The custom `dayzbeans://` URI handler | |
 | The full IPC surface: handlers, preload bridge, and schemas | |
+| The Lite edition (Tauri): its Rust core, every command, and the capabilities that bound them | |
+
+The launcher ships in two builds that do the same job: the default one on Electron
+([`src/electron/`](src/electron/)) and the Lite edition on Tauri
+([`src-tauri/`](src-tauri/)). Both are published here.
 
 The unpublished code runs in a sandboxed renderer process. It cannot touch your
 computer except by calling into the IPC surface published here — so reading
@@ -106,6 +111,14 @@ Start with:
 - [`src/electron/platform-utils.ts`](src/electron/platform-utils.ts) — filesystem and registry
 - [`src/electron/update-service.ts`](src/electron/update-service.ts) — how updates are fetched and applied
 - [`src/environments/`](src/environments/) — every endpoint contacted
+
+For the Lite edition:
+
+- [`src-tauri/capabilities/default.json`](src-tauri/capabilities/default.json) — what the interface is allowed to call: the app's own commands, and no plugin
+- [`src-tauri/src/lib.rs`](src-tauri/src/lib.rs) — every command registered, and startup
+- [`src-tauri/src/handlers.rs`](src-tauri/src/handlers.rs) — what each command does
+- [`src-tauri/crates/launcher-core/`](src-tauri/crates/launcher-core/) — filesystem, registry, Steam, A2S and update code
+- [`src-tauri/tauri.conf.json`](src-tauri/tauri.conf.json) — the content security policy: every host the interface can reach
 
 ## Verifying that your installed launcher matches this code
 
@@ -148,6 +161,31 @@ node scripts/electron-hashes.js --dir dist-electron --check ELECTRON-HASHES.txt
 This is also run publicly on every push — see the `verify` workflow. If the
 published source ever stopped matching the published hashes, that badge goes red
 where everyone can see it.
+
+## The Lite edition (Tauri)
+
+`src-tauri/` is the complete Rust source of the Lite edition. The interface can
+reach your machine only through the commands registered in `src-tauri/src/lib.rs`:
+`capabilities/default.json` grants it nothing else, and `withGlobalTauri` is off.
+
+It compiles from this repository:
+
+```bash
+cd src-tauri
+cargo check --locked
+```
+
+Two things are needed first. The Steamworks redistributables (`steam_api64.dll`,
+`libsteam_api.so`, `libsteam_api.dylib`) come from Valve's Steamworks SDK and are
+not ours to republish: put them in `src-tauri/resources/`, and compare them with
+`src-tauri/resources/SHA256SUMS.txt`, which lists the exact files the launcher ships.
+A full `cargo tauri build` also needs the interface, which is not published.
+
+To be exact about what this proves: unlike the Electron build, the Rust binary is
+not byte-for-byte reproducible today, so there is no hash manifest for it. What ties
+a Lite installer to our release pipeline is its Authenticode signature, and the
+`SHA256SUMS-tauri.txt` and Sigstore bundles published next to it, produced by the
+same workflow that pushes this snapshot.
 
 ## Verifying the installer itself
 
@@ -201,7 +239,7 @@ What you can still confirm without any of the unpublished code:
 | Is my install the genuine release, unmodified? | `APP-ASAR-SHA256.txt` — covers the **whole** package, interface included |
 | Does the code that touches my machine match this source? | `ELECTRON-HASHES.txt` and the commands above |
 | Did this binary come out of their pipeline at a specific commit? | the Sigstore attestation on every release |
-| What is the launcher *able* to do to my system? | `src/electron/` — all of it |
+| What is the launcher *able* to do to my system? | `src/electron/` — all of it; `src-tauri/` for the Lite edition |
 
 ## Reporting something
 
